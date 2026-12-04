@@ -414,7 +414,7 @@ namespace ProjectMantis
             tools.Children.Add(ToolTile(Icons.Coffee, language == "tr" ? "Uyanık Tut" : "Keep Awake", language == "tr" ? "Render veya indirme bitene kadar uykuya geçmez." : "Prevents sleep during renders or downloads.", c, delegate { ToggleAwake(); return Task.FromResult(0); }));
             tools.Children.Add(ToolTile(Icons.Refresh, language == "tr" ? "DNS Tazele" : "Flush DNS", language == "tr" ? "Bağlantı önbelleğini yeniler." : "Refreshes the connection cache.", c, async delegate { await FlushDns(); }));
             tools.Children.Add(ToolTile(Icons.Layers, "Ghost Overlay", language == "tr" ? "Video penceresini üstte ama tıklanamaz tutar." : "Keeps a video window on top but click-through.", c, delegate { ShowGhostOverlay(); return Task.FromResult(0); }));
-            tools.Children.Add(ToolTile(Icons.Headphones, language == "tr" ? "Ses Dengesi" : "Audio Balance", language == "tr" ? "Sol ve sağ kulaklık kanalını ayrı ayarla." : "Adjust left and right headphone channels separately.", c, delegate { ShowAudioBalance(); return Task.FromResult(0); }));
+            tools.Children.Add(ToolTile(Icons.Headphones, language == "tr" ? "Ses Dengesi" : "Audio Balance", language == "tr" ? "Sesi tek çubukla sola ya da sağa kaydır." : "Shift sound toward left or right with one slider.", c, delegate { ShowAudioBalance(); return Task.FromResult(0); }));
             ScrollViewer scroller = Scroll(tools); Grid.SetRow(scroller, 1); page.Children.Add(scroller); SetPage(page, "tools");
         }
 
@@ -544,44 +544,110 @@ namespace ProjectMantis
                 return;
             }
 
-            Window dialog = ThemedDialog(language == "tr" ? "Ses Dengesi" : "Audio Balance", 740, 450);
+            Window dialog = ThemedDialog(language == "tr" ? "Ses Dengesi" : "Audio Balance", 640, 420);
+            dialog.Content = AudioBalanceContent(dialog, levels, true);
+            dialog.ShowDialog();
+        }
+
+        // One slider from left to right. Changes are heard while dragging; Apply keeps them,
+        // Cancel or closing the window puts the original channel levels back.
+        private FrameworkElement AudioBalanceContent(Window dialog, float[] levels, bool live)
+        {
+            bool tr = language == "tr";
+            float[] original = (float[])levels.Clone();
+            bool applied = false;
+
             Grid root = new Grid { Margin = new Thickness(Theme.S5) };
             root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto }); root.RowDefinitions.Add(new RowDefinition()); root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
-            StackPanel intro = new StackPanel(); intro.Children.Add(Label(language == "tr" ? "Sol / Sağ Ses Dengesi" : "Left / Right Audio Balance", 24, FontWeights.SemiBold, Theme.TextPrimary));
-            TextBlock desc = Paragraph(language == "tr" ? "Varsayılan Windows çıkışının iki kanalını bağımsız ayarlar. Değerler cihaz değiştirilene veya Windows tarafından sıfırlanana kadar korunur." : "Adjusts both channels of the default Windows output independently. Values remain until the device changes or Windows resets them.", Theme.Small, Theme.TextMuted); desc.Margin = new Thickness(0, Theme.S2, 0, Theme.S4); intro.Children.Add(desc); root.Children.Add(intro);
+            StackPanel intro = new StackPanel(); intro.Children.Add(Label(tr ? "Ses Dengesi" : "Audio Balance", 24, FontWeights.SemiBold, Theme.TextPrimary));
+            TextBlock desc = Paragraph(tr ? "Çubuğu sola ya da sağa kaydır; değişikliği hemen duyarsın. Ses seviyen aynı kalır, yalnızca diğer taraf kısılır." : "Drag toward left or right and hear the change right away. Your volume stays the same; only the other side is turned down.", Theme.Small, Theme.TextMuted); desc.Margin = new Thickness(0, Theme.S2, 0, Theme.S4); intro.Children.Add(desc); root.Children.Add(intro);
 
-            Grid controls = new Grid { Margin = new Thickness(0, Theme.S1, 0, Theme.S3) }; controls.ColumnDefinitions.Add(new ColumnDefinition()); controls.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(40) }); controls.ColumnDefinitions.Add(new ColumnDefinition());
-            Slider leftSlider; TextBlock leftValue; Border leftCard = AudioChannelCard(language == "tr" ? "SOL KULAK" : "LEFT EAR", levels[0], out leftSlider, out leftValue); controls.Children.Add(leftCard);
-            TextBlock divider = Eyebrow("L · R", Theme.AccentPrimary); divider.HorizontalAlignment = HorizontalAlignment.Center; divider.VerticalAlignment = VerticalAlignment.Center; Grid.SetColumn(divider, 1); controls.Children.Add(divider);
-            Slider rightSlider; TextBlock rightValue; Border rightCard = AudioChannelCard(language == "tr" ? "SAĞ KULAK" : "RIGHT EAR", levels[1], out rightSlider, out rightValue); Grid.SetColumn(rightCard, 2); controls.Children.Add(rightCard);
-            leftSlider.ValueChanged += delegate { leftValue.Text = ((int)Math.Round(leftSlider.Value)) + "%"; };
-            rightSlider.ValueChanged += delegate { rightValue.Text = ((int)Math.Round(rightSlider.Value)) + "%"; };
-            Grid.SetRow(controls, 1); root.Children.Add(controls);
+            Border card = Glass(Theme.RadiusLg - 2); card.Padding = new Thickness(Theme.S5, Theme.S4, Theme.S5, Theme.S4); card.VerticalAlignment = VerticalAlignment.Center;
+            StackPanel stack = new StackPanel();
+            TextBlock readout = Label("", Theme.Display, FontWeights.SemiBold, Theme.TextPrimary); Tabular(readout); readout.HorizontalAlignment = HorizontalAlignment.Center; stack.Children.Add(readout);
+            TextBlock channels = Label("", Theme.Small, FontWeights.Normal, Theme.TextMuted); Tabular(channels); channels.HorizontalAlignment = HorizontalAlignment.Center; channels.Margin = new Thickness(0, Theme.S1, 0, Theme.S4); stack.Children.Add(channels);
+            Slider slider = new Slider { Minimum = -100, Maximum = 100, Value = Math.Round(AudioBalance.GetBalance(levels)), TickFrequency = 1, IsSnapToTickEnabled = true, Margin = new Thickness(2, 0, 2, 6) }; stack.Children.Add(slider);
+            Grid scale = new Grid(); scale.ColumnDefinitions.Add(new ColumnDefinition()); scale.ColumnDefinitions.Add(new ColumnDefinition()); scale.ColumnDefinitions.Add(new ColumnDefinition());
+            TextBlock leftEnd = Eyebrow(tr ? "SOL" : "LEFT", Theme.TextFaint); scale.Children.Add(leftEnd);
+            TextBlock middle = Eyebrow(tr ? "ORTA" : "CENTER", Theme.TextFaint); middle.HorizontalAlignment = HorizontalAlignment.Center; Grid.SetColumn(middle, 1); scale.Children.Add(middle);
+            TextBlock rightEnd = Eyebrow(tr ? "SAĞ" : "RIGHT", Theme.TextFaint); rightEnd.HorizontalAlignment = HorizontalAlignment.Right; Grid.SetColumn(rightEnd, 2); scale.Children.Add(rightEnd);
+            stack.Children.Add(scale);
+            card.Child = stack; Grid.SetRow(card, 1); root.Children.Add(card);
 
-            StackPanel footer = new StackPanel();
-            TextBlock warning = Paragraph(language == "tr" ? "İpucu: Sağ kulağı desteklemek için sağı yüksek bırakıp solu kademeli azalt. Ani yüksek sesten kaçın." : "Tip: To support the right ear, keep Right higher and gradually lower Left. Avoid sudden loud output.", Theme.Micro, Theme.Warning); warning.Margin = new Thickness(0, 0, 0, Theme.S3); footer.Children.Add(warning);
-            StackPanel actions = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right };
-            actions.Children.Add(PillButton(language == "tr" ? "Ortala" : "Center", ButtonKind.Secondary, delegate { double centered = Math.Min(100, Math.Max(leftSlider.Value, rightSlider.Value)); leftSlider.Value = centered; rightSlider.Value = centered; return Task.FromResult(0); }));
-            actions.Children.Add(PillButton(language == "tr" ? "Solu Destekle" : "Support Left", ButtonKind.Secondary, delegate { leftSlider.Value = Math.Max(leftSlider.Value, 90); rightSlider.Value = Math.Max(15, leftSlider.Value * 0.70); return Task.FromResult(0); }));
-            actions.Children.Add(PillButton(language == "tr" ? "Sağı Destekle" : "Support Right", ButtonKind.Secondary, delegate { rightSlider.Value = Math.Max(rightSlider.Value, 90); leftSlider.Value = Math.Max(15, rightSlider.Value * 0.70); return Task.FromResult(0); }));
-            Button apply = PillButton(language == "tr" ? "Uygula" : "Apply", ButtonKind.Primary, delegate
+            TextBlock error = Paragraph("", Theme.Micro, Theme.Warning); error.Margin = new Thickness(0, 0, 0, Theme.S3); error.Visibility = Visibility.Collapsed;
+            Action refresh = delegate
             {
-                try { AudioBalance.SetChannelLevels((float)(leftSlider.Value / 100.0), (float)(rightSlider.Value / 100.0)); statusText.Text = language == "tr" ? "Ses dengesi uygulandı" : "Audio balance applied"; dialog.Close(); }
-                catch (Exception ex) { MessageBox.Show(ex.Message, language == "tr" ? "Ses Dengesi" : "Audio Balance", MessageBoxButton.OK, MessageBoxImage.Warning); }
+                int b = (int)Math.Round(slider.Value);
+                readout.Text = b == 0 ? (tr ? "Ortada" : "Centered") : b < 0 ? (tr ? "◀ Sol " : "◀ Left ") + (-b) : (tr ? "Sağ " : "Right ") + b + " ▶";
+                int left = b > 0 ? 100 - b : 100, right = b < 0 ? 100 + b : 100;
+                channels.Text = (tr ? "Sol " : "Left ") + left + "%   ·   " + (tr ? "Sağ " : "Right ") + right + "%";
+            };
+            refresh();
+
+            // Dragging fires many changes; the device is updated at most every 60 ms.
+            DispatcherTimer push = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(60) };
+            push.Tick += delegate
+            {
+                push.Stop();
+                try { AudioBalance.SetBalance(slider.Value); error.Visibility = Visibility.Collapsed; }
+                catch (Exception ex) { error.Text = (tr ? "Ses çıkışı güncellenemedi: " : "Could not update the audio output: ") + ex.Message; error.Visibility = Visibility.Visible; }
+            };
+            slider.ValueChanged += delegate
+            {
+                if (Math.Abs(slider.Value) <= 2 && slider.Value != 0) { slider.Value = 0; return; }   // a light snap to center
+                refresh();
+                if (live) { push.Stop(); push.Start(); }
+            };
+
+            StackPanel footer = new StackPanel(); footer.Children.Add(error);
+            StackPanel actions = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right };
+            actions.Children.Add(PillButton(tr ? "Ortala" : "Center", ButtonKind.Secondary, delegate { slider.Value = 0; return Task.FromResult(0); }));
+            actions.Children.Add(PillButton(tr ? "Vazgeç" : "Cancel", ButtonKind.Secondary, delegate { dialog.Close(); return Task.FromResult(0); }));
+            Button apply = PillButton(tr ? "Uygula" : "Apply", ButtonKind.Primary, delegate
+            {
+                try { push.Stop(); if (live) AudioBalance.SetBalance(slider.Value); applied = true; statusText.Text = tr ? "Ses dengesi uygulandı" : "Audio balance applied"; dialog.Close(); }
+                catch (Exception ex) { error.Text = ex.Message; error.Visibility = Visibility.Visible; }
                 return Task.FromResult(0);
             }, Icons.Check, Theme.AccentSecondary);
             apply.Margin = new Thickness(0); actions.Children.Add(apply);
-            footer.Children.Add(actions); Grid.SetRow(footer, 2); root.Children.Add(footer); dialog.Content = root; dialog.ShowDialog();
+            footer.Children.Add(actions); Grid.SetRow(footer, 2); root.Children.Add(footer);
+
+            dialog.Closed += delegate
+            {
+                push.Stop();
+                if (live && !applied) try { AudioBalance.SetChannelLevels(original[0], original[1]); } catch { }
+            };
+            return root;
         }
 
-        private Border AudioChannelCard(string title, float value, out Slider slider, out TextBlock valueLabel)
+        // Developer aid (--audio-snapshot=file.png): renders the balance dialog off-screen with sample
+        // levels, without reading or changing the audio device.
+        internal void SnapshotAudioBalance(string file)
         {
-            Border card = Glass(Theme.RadiusLg - 2); card.Padding = new Thickness(Theme.S4 + 2);
-            StackPanel stack = new StackPanel(); TextBlock heading = Eyebrow(title, Theme.AccentPrimary); heading.HorizontalAlignment = HorizontalAlignment.Center; stack.Children.Add(heading);
-            valueLabel = Label(((int)Math.Round(value * 100)) + "%", Theme.Display, FontWeights.SemiBold, Theme.TextPrimary); Tabular(valueLabel); valueLabel.HorizontalAlignment = HorizontalAlignment.Center; valueLabel.Margin = new Thickness(0, Theme.S3, 0, Theme.S3); stack.Children.Add(valueLabel);
-            slider = new Slider { Minimum = 0, Maximum = 100, Value = Math.Max(0, Math.Min(100, value * 100)), TickFrequency = 1, IsSnapToTickEnabled = true, Margin = new Thickness(2, 0, 2, 6) }; stack.Children.Add(slider);
-            Grid scale = new Grid(); scale.Children.Add(Label("0", 9, FontWeights.Normal, Theme.TextFaint)); TextBlock max = Label("100", 9, FontWeights.Normal, Theme.TextFaint); max.HorizontalAlignment = HorizontalAlignment.Right; scale.Children.Add(max); stack.Children.Add(scale);
-            card.Child = stack; return card;
+            Window dialog = ThemedDialog(language == "tr" ? "Ses Dengesi" : "Audio Balance", 640, 420);
+            dialog.Owner = null; dialog.WindowStartupLocation = WindowStartupLocation.Manual; dialog.Left = -20000; dialog.Top = -20000; dialog.ShowActivated = false; dialog.ShowInTaskbar = false;
+            dialog.Content = new Border { Background = Theme.Brush(Theme.BgElevated), Child = AudioBalanceContent(dialog, new float[] { 0.8f, 0.48f }, false) };
+            dialog.ContentRendered += delegate
+            {
+                DispatcherTimer wait = new DispatcherTimer { Interval = TimeSpan.FromSeconds(0.6) };
+                wait.Tick += delegate
+                {
+                    wait.Stop();
+                    try
+                    {
+                        FrameworkElement root = (FrameworkElement)dialog.Content;
+                        double scale = VisualTreeHelper.GetDpi(dialog).DpiScaleX;
+                        RenderTargetBitmap bmp = new RenderTargetBitmap((int)(root.ActualWidth * scale), (int)(root.ActualHeight * scale), 96 * scale, 96 * scale, PixelFormats.Pbgra32);
+                        bmp.Render(root);
+                        PngBitmapEncoder png = new PngBitmapEncoder(); png.Frames.Add(BitmapFrame.Create(bmp));
+                        using (FileStream fs = File.Create(Path.GetFullPath(file))) png.Save(fs);
+                    }
+                    catch (Exception ex) { App.Log("SNAPSHOT " + ex.Message); }
+                    Environment.Exit(0);
+                };
+                wait.Start();
+            };
+            dialog.Show();
         }
 
         private void ShowGhostOverlay()

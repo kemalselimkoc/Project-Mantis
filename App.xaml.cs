@@ -34,7 +34,7 @@ namespace ProjectMantis
                     {
                         if (arg == "--lang=en" || arg == "--lang=tr") LanguageOverride = arg.Substring(7);
                         if (arg.StartsWith("--terms-snapshot=", StringComparison.OrdinalIgnoreCase)) { Terms.Snapshot(arg.Substring(17), LanguageOverride != "en"); Environment.Exit(0); }
-                        if (arg == "--self-test" || arg.StartsWith("--snapshot=", StringComparison.OrdinalIgnoreCase) || arg.StartsWith("--run=", StringComparison.OrdinalIgnoreCase)) DevAutomation = true;
+                        if (arg == "--self-test" || arg.StartsWith("--snapshot=", StringComparison.OrdinalIgnoreCase) || arg.StartsWith("--audio-snapshot=", StringComparison.OrdinalIgnoreCase) || arg.StartsWith("--run=", StringComparison.OrdinalIgnoreCase)) DevAutomation = true;
                     }
                 if (RunSetupModes(app, args)) Environment.Exit(0);
                 if (!DevAutomation && !Terms.EnsureAccepted()) { Log("Terms declined"); Environment.Exit(0); }
@@ -50,6 +50,7 @@ namespace ProjectMantis
                     {
                         if (arg.StartsWith("--page=", StringComparison.OrdinalIgnoreCase)) window.OpenPage(arg.Substring(7).ToLowerInvariant());
                         else if (arg.StartsWith("--snapshot=", StringComparison.OrdinalIgnoreCase)) window.SnapshotAndExit(arg.Substring(11));
+                        else if (arg.StartsWith("--audio-snapshot=", StringComparison.OrdinalIgnoreCase)) { string file = arg.Substring(17); window.WindowStartupLocation = WindowStartupLocation.Manual; window.Left = -20000; window.Top = -20000; window.ShowActivated = false; window.ShowInTaskbar = false; window.ContentRendered += delegate { window.SnapshotAudioBalance(file); }; }
                         else if (arg.StartsWith("--run=", StringComparison.OrdinalIgnoreCase)) window.AutoRun(arg.Substring(6));
                         else if (arg.StartsWith("--wait=", StringComparison.OrdinalIgnoreCase)) double.TryParse(arg.Substring(7), System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out SnapshotWait);
                         else if (arg.StartsWith("--size=", StringComparison.OrdinalIgnoreCase))

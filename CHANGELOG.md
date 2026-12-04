@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+### Fixes
+- Audio Balance is now a single left–right slider. You hear the change while dragging, your volume stays the same (only the other side is turned down), and Cancel or closing the window restores the previous balance. The old two-slider dialog only changed the sound after Apply and its presets also changed the overall volume.
+
 ## 1.4.1 — 2026-10-29
 
 ### Security

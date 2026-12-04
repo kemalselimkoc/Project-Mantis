@@ -14,29 +14,58 @@ namespace ProjectMantis
 
         public static float[] GetChannelLevels()
         {
-            object deviceObject = null; object endpointObject = null; MMDeviceEnumerator enumerator = null;
-            try
+            float[] result = null;
+            WithEndpoint(delegate(IAudioEndpointVolume endpoint, uint count)
             {
-                enumerator = (MMDeviceEnumerator)new MMDeviceEnumeratorComObject();
-                IMMDevice device; Check(enumerator.GetDefaultAudioEndpoint(0, 1, out device)); deviceObject = device;
-                Guid iid = EndpointVolumeId; Check(device.Activate(ref iid, 23, IntPtr.Zero, out endpointObject));
-                IAudioEndpointVolume endpoint = (IAudioEndpointVolume)endpointObject;
-                uint count; Check(endpoint.GetChannelCount(out count));
-                float[] result = new float[count];
+                result = new float[count];
                 for (uint i = 0; i < count; i++) Check(endpoint.GetChannelVolumeLevelScalar(i, out result[i]));
-                return result;
-            }
-            finally
-            {
-                if (endpointObject != null && Marshal.IsComObject(endpointObject)) Marshal.FinalReleaseComObject(endpointObject);
-                if (deviceObject != null && Marshal.IsComObject(deviceObject)) Marshal.FinalReleaseComObject(deviceObject);
-                if (enumerator != null && Marshal.IsComObject(enumerator)) Marshal.FinalReleaseComObject(enumerator);
-            }
+            });
+            return result;
         }
 
         public static void SetChannelLevels(float left, float right)
         {
             left = Math.Max(0f, Math.Min(1f, left)); right = Math.Max(0f, Math.Min(1f, right));
+            WithEndpoint(delegate(IAudioEndpointVolume endpoint, uint count)
+            {
+                if (count < 2) throw new InvalidOperationException("The active output does not expose stereo channels.");
+                Guid context = Guid.Empty;
+                Check(endpoint.SetChannelVolumeLevelScalar(0, left, ref context));
+                Check(endpoint.SetChannelVolumeLevelScalar(1, right, ref context));
+            });
+        }
+
+        // Balance from -100 (left only) through 0 (centered) to +100 (right only).
+        public static double GetBalance(float[] levels)
+        {
+            if (levels == null || levels.Length < 2) return 0;
+            float left = levels[0], right = levels[1], loud = Math.Max(left, right);
+            if (loud <= 0.0001f) return 0;
+            return left >= right ? -(1 - right / loud) * 100 : (1 - left / loud) * 100;
+        }
+
+        // Moves the balance while keeping the overall volume: the louder channel stays at the current
+        // level (Windows' master volume is the loudest channel) and only the other side is lowered.
+        public static void SetBalance(double balance)
+        {
+            balance = Math.Max(-100, Math.Min(100, balance));
+            WithEndpoint(delegate(IAudioEndpointVolume endpoint, uint count)
+            {
+                if (count < 2) throw new InvalidOperationException("The active output does not expose stereo channels.");
+                float left, right; Check(endpoint.GetChannelVolumeLevelScalar(0, out left)); Check(endpoint.GetChannelVolumeLevelScalar(1, out right));
+                float loud = Math.Max(left, right);
+                if (loud <= 0.0001f) Check(endpoint.GetMasterVolumeLevelScalar(out loud));
+                float quiet = (float)(loud * (1 - Math.Abs(balance) / 100.0));
+                Guid context = Guid.Empty;
+                Check(endpoint.SetChannelVolumeLevelScalar(0, balance > 0 ? quiet : loud, ref context));
+                Check(endpoint.SetChannelVolumeLevelScalar(1, balance < 0 ? quiet : loud, ref context));
+            });
+        }
+
+        private delegate void EndpointAction(IAudioEndpointVolume endpoint, uint channelCount);
+
+        private static void WithEndpoint(EndpointAction action)
+        {
             object deviceObject = null; object endpointObject = null; MMDeviceEnumerator enumerator = null;
             try
             {
@@ -45,10 +74,7 @@ namespace ProjectMantis
                 Guid iid = EndpointVolumeId; Check(device.Activate(ref iid, 23, IntPtr.Zero, out endpointObject));
                 IAudioEndpointVolume endpoint = (IAudioEndpointVolume)endpointObject;
                 uint count; Check(endpoint.GetChannelCount(out count));
-                if (count < 2) throw new InvalidOperationException("The active output does not expose stereo channels.");
-                Guid context = Guid.Empty;
-                Check(endpoint.SetChannelVolumeLevelScalar(0, left, ref context));
-                Check(endpoint.SetChannelVolumeLevelScalar(1, right, ref context));
+                action(endpoint, count);
             }
             finally
             {
